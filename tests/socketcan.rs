@@ -260,4 +260,30 @@ fn vcan_peer_preserves_raw_rx_timestamp_and_local_submission() {
         protocol::encode(node(), protocol::Message::Command(Command::ClearErrors)).unwrap();
     let expected: socketcan::CanFrame = (&encoded).into();
     assert_eq!(sent, CanAnyFrame::from(expected));
+
+    // 同一次测试顺序使用专属 vcan，避免两个测试互收帧。0.5.8 由应用收发，
+    // 不送入绑定 0.5.1 的单槽 Driver。线上的查询和回复共用 ID。
+    use protocol::fw_v0_5_8 as mini;
+    let client = socketcan::CanSocket::open("odrive-vcan").unwrap();
+    let timeout = Duration::from_secs(1);
+    let request = mini::Message::Request(mini::Query::MotorError);
+    let encoded = mini::encode(node(), request).unwrap();
+    let frame: socketcan::CanFrame = (&encoded).into();
+    client.write_frame(&frame).unwrap();
+    let sent = peer.read_frame_timeout(timeout).unwrap();
+    let view = protocol::FrameRef::try_from(&sent).unwrap();
+    assert_eq!(view.payload, protocol::FramePayload::Data(&[]));
+    assert_eq!(mini::decode(node(), view), Ok(Some(request)));
+
+    let bits = (1_u64 << 63) | (1 << 34);
+    let reply = CanDataFrame::new(StandardId::new(0xe3).unwrap(), &bits.to_le_bytes()).unwrap();
+    peer.write_frame(&reply).unwrap();
+    let received = client.read_frame_timeout(timeout).unwrap();
+    let view = protocol::FrameRef::try_from(&received).unwrap();
+    assert_eq!(
+        mini::decode(node(), view),
+        Ok(Some(mini::Message::Response(mini::Response::MotorError(
+            bits
+        ))))
+    );
 }

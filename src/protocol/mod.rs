@@ -15,6 +15,10 @@ pub mod compat;
 pub mod frame;
 /// ODrive 固件 `fw-v0.5.1` 的 CANSimple 协议。
 pub mod fw_v0_5_1;
+/// ssXue MKS ODrive MINI `mks-fw-v0.5.8` 的 CANSimple 协议与原始回复缓存。
+pub mod fw_v0_5_8;
+
+mod wire;
 
 pub use frame::{EncodedFrame, FrameId, FramePayload, FrameRef};
 pub use fw_v0_5_1::{

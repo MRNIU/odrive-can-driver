@@ -5,6 +5,9 @@
 //! 此 crate 只追踪本地发送与观察到的协议帧；它不保证设备执行命令，也不会自动重试、
 //! 查询、清错或改变轴状态。
 //!
+//! [`Driver`] 和 [`protocol`] 的顶层协议导出使用 0.5.1。ssXue MINI 0.5.8
+//! 通过 [`protocol::fw_v0_5_8`] 显式选择，使用独立的消息和缓存。
+//!
 //! The application owns the CAN endpoints. It calls [`Driver::authorize_tx`] before every
 //! native TX poll, and retains native frames, FD/RTR distinctions and backend errors itself.
 
