@@ -1,6 +1,9 @@
 // Copyright The odrive-can-protocol Contributors
 
-//! 用 C 与 Rust 共用的独立向量验证 fw-v0.5.1 协议。
+//! 用 C 与 Rust 共用的独立向量验证两版 CANSimple 协议。
+
+#[path = "protocol/mini.rs"]
+mod mini;
 
 use odrive_can_driver::protocol::{
     AxisState, Command, DecodeError, EncodeError, FrameId, FramePayload, FrameRef, Message, NodeId,
@@ -43,6 +46,57 @@ fn field_bits(text: &str) -> u32 {
     } else {
         unsigned_number(text)
     }
+}
+
+// 两版从同一组列构造总线输入，不通过被测编码器生成预期字节。
+fn payload_bytes(payload: &str, row: &str) -> Vec<u8> {
+    if payload == "-" {
+        Vec::new()
+    } else {
+        assert!(
+            payload.len() <= 16 && payload.len().is_multiple_of(2),
+            "{row}"
+        );
+        assert!(
+            payload.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "{row}"
+        );
+        (0..payload.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&payload[i..i + 2], 16).unwrap())
+            .collect()
+    }
+}
+
+fn input_frame<'a>(
+    id: &str,
+    frame: &str,
+    dlc: &str,
+    bytes: &'a [u8],
+    row: &str,
+) -> (FrameRef<'a>, u8) {
+    let id = unsigned_number(id);
+    let dlc = u8::try_from(unsigned_number(dlc)).unwrap_or_else(|_| panic!("invalid DLC: {row}"));
+    let input = FrameRef {
+        id: if matches!(frame, "extended_fd" | "extended_data") {
+            FrameId::Extended(id)
+        } else {
+            FrameId::Standard(u16::try_from(id).unwrap_or_else(|_| panic!("invalid ID: {row}")))
+        },
+        payload: match frame {
+            "data" | "extended_data" => {
+                assert_eq!(usize::from(dlc), bytes.len(), "{row}");
+                FramePayload::Data(bytes)
+            }
+            "rtr" => {
+                assert!(bytes.is_empty(), "{row}");
+                FramePayload::Remote { dlc }
+            }
+            "fd" | "extended_fd" => FramePayload::Fd(bytes),
+            _ => panic!("invalid frame: {row}"),
+        },
+    };
+    (input, dlc)
 }
 
 fn expected_message(tag: &str, fields: &[u32]) -> Message {
@@ -265,44 +319,8 @@ fn shared_protocol_vectors() {
             _ => panic!("invalid mode: {row}"),
         }
         let node = NodeId::new(raw_node).unwrap();
-        let bytes: Vec<u8> = if *payload == "-" {
-            Vec::new()
-        } else {
-            assert!(
-                payload.len() <= 16 && payload.len().is_multiple_of(2),
-                "{row}"
-            );
-            assert!(
-                payload.bytes().all(|byte| byte.is_ascii_hexdigit()),
-                "{row}"
-            );
-            (0..payload.len())
-                .step_by(2)
-                .map(|i| u8::from_str_radix(&payload[i..i + 2], 16).unwrap())
-                .collect()
-        };
-        let id = unsigned_number(id);
-        let dlc =
-            u8::try_from(unsigned_number(dlc)).unwrap_or_else(|_| panic!("invalid DLC: {row}"));
-        let input = FrameRef {
-            id: if matches!(*frame, "extended_fd" | "extended_data") {
-                FrameId::Extended(id)
-            } else {
-                FrameId::Standard(u16::try_from(id).unwrap_or_else(|_| panic!("invalid ID: {row}")))
-            },
-            payload: match *frame {
-                "data" | "extended_data" => {
-                    assert_eq!(usize::from(dlc), bytes.len(), "{row}");
-                    FramePayload::Data(&bytes)
-                }
-                "rtr" => {
-                    assert!(bytes.is_empty(), "{row}");
-                    FramePayload::Remote { dlc }
-                }
-                "fd" | "extended_fd" => FramePayload::Fd(&bytes),
-                _ => panic!("invalid frame: {row}"),
-            },
-        };
+        let bytes = payload_bytes(payload, row);
+        let (input, dlc) = input_frame(id, frame, dlc, &bytes, row);
         let decoded = decode(node, input);
         match *tag {
             "unrelated" => {

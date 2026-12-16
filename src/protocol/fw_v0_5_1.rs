@@ -5,6 +5,7 @@
 //! 编码仅产生 11 位标准经典 CAN 帧。解码会明确报告扩展 ID 与 CAN FD，避免把其他
 //! 协议版本误判为此版本的消息。
 
+use super::wire::{f32_at, i16_at, put_f32, put_i16, put_u32, require_len, u32_at};
 use core::fmt;
 
 use super::{EncodedFrame, FrameId, FramePayload, FrameRef};
@@ -748,46 +749,4 @@ fn finite(value: f32, field: &'static str) -> Result<(), EncodeError> {
     } else {
         Err(EncodeError::NonFinite { field })
     }
-}
-
-fn require_len(command_id: u8, data: &[u8], expected: u8) -> Result<(), DecodeError> {
-    let actual = data.len();
-    if actual == usize::from(expected) {
-        Ok(())
-    } else {
-        Err(DecodeError::InvalidLength {
-            command_id,
-            expected,
-            actual,
-        })
-    }
-}
-
-fn put_u32(data: &mut [u8; 8], offset: usize, value: u32) {
-    data[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
-}
-
-fn put_i16(data: &mut [u8; 8], offset: usize, value: i16) {
-    data[offset..offset + 2].copy_from_slice(&value.to_le_bytes());
-}
-
-fn put_f32(data: &mut [u8; 8], offset: usize, value: f32) {
-    put_u32(data, offset, value.to_bits());
-}
-
-fn u32_at(data: &[u8], offset: usize) -> u32 {
-    u32::from_le_bytes([
-        data[offset],
-        data[offset + 1],
-        data[offset + 2],
-        data[offset + 3],
-    ])
-}
-
-fn i16_at(data: &[u8], offset: usize) -> i16 {
-    i16::from_le_bytes([data[offset], data[offset + 1]])
-}
-
-fn f32_at(data: &[u8], offset: usize) -> f32 {
-    f32::from_bits(u32_at(data, offset))
 }

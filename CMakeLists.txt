@@ -5,6 +5,7 @@ project(odrive_can_driver LANGUAGES C)
 
 add_library(odrive_can_driver STATIC
     c/src/fw_v0_5_1.c
+    c/src/fw_v0_5_8.c
     c/src/response_cache.c
     c/src/driver.c)
 add_library(odrive_can_driver::odrive_can_driver ALIAS odrive_can_driver)
