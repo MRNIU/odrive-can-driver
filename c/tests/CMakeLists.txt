@@ -11,5 +11,6 @@ endfunction()
 
 odrive_can_add_test(cache)
 odrive_can_add_test(protocol "${odrive_can_fixtures}/fw_v0_5_1.tsv")
+odrive_can_add_test(protocol_058 "${odrive_can_fixtures}/fw_v0_5_8.tsv")
 odrive_can_add_test(driver)
 odrive_can_add_test(driver_traces "${odrive_can_fixtures}/driver_traces.tsv")

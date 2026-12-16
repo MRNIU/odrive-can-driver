@@ -7,11 +7,12 @@
 
 #include <odrive_can_driver/driver.h>
 #include <odrive_can_driver/fw_v0_5_1.h>
+#include <odrive_can_driver/fw_v0_5_8.h>
 #include <odrive_can_driver/response_cache.h>
 
 /**
- * @brief 比较独立编解码器和 Driver 生成的发送帧。
- * @return 成功时返回 0。失败时返回对应的阶段编号（1 至 3）。
+ * @brief 比较 0.5.1 编解码器和 Driver 的发送帧，并以 0.5.8 收发及缓存高位错误。
+ * @return 成功时返回 0。失败时返回对应的阶段编号（1 至 4）。
  */
 int main(void)
 {
@@ -41,6 +42,24 @@ int main(void)
         driver_frame.dlc != protocol_frame.dlc || driver_frame.data_len != protocol_frame.data_len ||
         odrive_can_cache_heartbeat_is_fresh(odrive_can_driver_cache(&driver), 0, 10)) {
         return 3;
+    }
+    odrive_can_v058_cache_t cache = {0};
+    const odrive_can_v058_message_t fault = {
+        .kind = ODRIVE_CAN_V058_MOTOR_ERROR,
+        .value.motor_error = UINT64_C(1) << 34,
+    };
+    if (odrive_can_v058_encode(1, &fault, &protocol_frame, NULL) != ODRIVE_CAN_CODEC_OK) {
+        return 4;
+    }
+    odrive_can_frame_view_t view = odrive_can_frame_view(&protocol_frame);
+    odrive_can_v058_message_t reply;
+    if (odrive_can_v058_decode(1, &view, &reply, NULL) != ODRIVE_CAN_CODEC_OK ||
+        !odrive_can_v058_cache_record(&cache, &reply, 42)) {
+        return 4;
+    }
+    const odrive_can_v058_cached_response_t *entry = odrive_can_v058_cache_get(&cache, fault.kind);
+    if (!entry || entry->received_at_us != 42 || entry->response.value.motor_error != fault.value.motor_error) {
+        return 4;
     }
     return 0;
 }

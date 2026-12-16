@@ -31,6 +31,7 @@ jobs:
         run: |
           package_files="$(cargo package --locked --list)"
           printf '%s\n' "$package_files" | grep -Fx 'tests/fixtures/fw_v0_5_1.tsv'
+          printf '%s\n' "$package_files" | grep -Fx 'tests/fixtures/fw_v0_5_8.tsv'
           printf '%s\n' "$package_files" | grep -Fx 'tests/fixtures/driver_traces.tsv'
 
   embedded_can:
@@ -119,6 +120,27 @@ jobs:
             "-DCMAKE_C_FLAGS=-Wall -Wextra -Wpedantic -Werror ${{ matrix.sanitizer_flags }}"
           cmake --build build/c-host --parallel
           ctest --test-dir build/c-host --output-on-failure --no-tests=error
+      - name: 取 ssXue MINI 0.5.8 协议实现和固件自带的宿主模型
+        if: matrix.compiler == 'gcc'
+        uses: actions/checkout@v7
+        with:
+          repository: ssXue/mks-odrive-mini-firmware
+          ref: 6497278492b05b4b1711050a83a1cf13038fb62c
+          path: build/ssxue
+          persist-credentials: false
+          sparse-checkout: |
+            Firmware/Tests/can_simple
+            Firmware/communication/can
+            Firmware/MotorControl
+      - name: 和固件 CANSimple 双向对测
+        if: matrix.compiler == 'gcc'
+        run: |
+          firmware=build/ssxue/Firmware
+          g++ -O2 -std=c++17 -UNDEBUG -Ic/include -I"$firmware/Tests/can_simple" \
+            -I"$firmware/MotorControl" -I"$firmware/communication/can" \
+            c/tests/mini_058.cpp "$firmware/communication/can/can_simple.cpp" \
+            build/c-host/libodrive_can_driver.a -o build/mini_058
+          build/mini_058
       - name: 验证外部 CMake 消费者
         if: matrix.compiler == 'gcc'
         run: |

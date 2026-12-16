@@ -8,23 +8,7 @@
 
 #include "odrive_can_driver/fw_v0_5_1.h"
 
-#include <float.h>
-#include <limits.h>
-#include <stdbool.h>
-#include <string.h>
-
-_Static_assert(CHAR_BIT == 8, "CANSimple requires 8-bit bytes");
-_Static_assert(sizeof(float) == sizeof(uint32_t) && FLT_RADIX == 2 &&
-               FLT_MANT_DIG == 24 && FLT_MIN_EXP == -125 && FLT_MAX_EXP == 128,
-               "CANSimple requires IEEE 754 binary32 float");
-
-enum {
-    NODE_SHIFT = 5,
-    COMMAND_MASK = 0x1f,
-    MAX_NODE_ID = 63,
-    MAX_STANDARD_ID = 0x07ff,
-    CLASSIC_CAN_MAX_LENGTH = 8,
-};
+#include "codec_internal.h"
 
 enum {
     WIRE_HEARTBEAT = 0x01,
@@ -85,87 +69,6 @@ static const uint8_t query_wire_id[] = {
     [ODRIVE_CAN_QUERY_SENSORLESS_ESTIMATES] = WIRE_SENSORLESS_ESTIMATES,
     [ODRIVE_CAN_QUERY_VBUS_VOLTAGE] = WIRE_VBUS_VOLTAGE,
 };
-
-static void put_u32(uint8_t *data, uint32_t value)
-{
-    data[0] = (uint8_t)value;
-    data[1] = (uint8_t)(value >> 8);
-    data[2] = (uint8_t)(value >> 16);
-    data[3] = (uint8_t)(value >> 24);
-}
-
-static void put_u16(uint8_t *data, uint16_t value)
-{
-    data[0] = (uint8_t)value;
-    data[1] = (uint8_t)(value >> 8);
-}
-
-static uint32_t get_u32(const uint8_t *data)
-{
-    return (uint32_t)data[0] | ((uint32_t)data[1] << 8) |
-           ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
-}
-
-static int32_t get_i32(const uint8_t *data)
-{
-    uint32_t bits = get_u32(data);
-    if (bits <= INT32_MAX) {
-        return (int32_t)bits;
-    }
-    return -1 - (int32_t)(UINT32_MAX - bits);
-}
-
-static int16_t get_i16(const uint8_t *data)
-{
-    uint16_t bits = (uint16_t)((uint16_t)data[0] | ((uint16_t)data[1] << 8));
-    if (bits <= INT16_MAX) {
-        return (int16_t)bits;
-    }
-    return (int16_t)(-1 - (int16_t)(UINT16_MAX - bits));
-}
-
-static void get_f32(float *value, const uint8_t *data)
-{
-    uint32_t bits = get_u32(data);
-    memcpy(value, &bits, sizeof bits);
-}
-
-static uint32_t f32_bits(const float *value)
-{
-    uint32_t bits;
-    memcpy(&bits, value, sizeof bits);
-    return bits;
-}
-
-static void put_f32(uint8_t *data, const float *value)
-{
-    put_u32(data, f32_bits(value));
-}
-
-static odrive_can_codec_status_t put_command_f32(
-    uint8_t *data,
-    const float *value,
-    odrive_can_float_field_t field,
-    odrive_can_codec_error_t *error)
-{
-    uint32_t bits = f32_bits(value);
-    if ((bits & UINT32_C(0x7f800000)) == UINT32_C(0x7f800000)) {
-        if (error != NULL) {
-            error->field = field;
-        }
-        return ODRIVE_CAN_CODEC_NON_FINITE;
-    }
-    put_u32(data, bits);
-    return ODRIVE_CAN_CODEC_OK;
-}
-
-static odrive_can_codec_status_t invalid_node_id(uint32_t node_id, odrive_can_codec_error_t *error)
-{
-    if (error != NULL) {
-        error->value = node_id;
-    }
-    return ODRIVE_CAN_CODEC_INVALID_NODE_ID;
-}
 
 static odrive_can_codec_status_t encode_command(
     const odrive_can_command_t *command,
@@ -606,15 +509,5 @@ odrive_can_codec_status_t odrive_can_v051_decode(
 
 odrive_can_frame_view_t odrive_can_v051_frame_view(const odrive_can_frame_t *frame)
 {
-    if (frame == NULL) {
-        return (odrive_can_frame_view_t){0};
-    }
-    return (odrive_can_frame_view_t){
-        .id_kind = ODRIVE_CAN_ID_STANDARD,
-        .id = frame->id,
-        .kind = frame->kind,
-        .data = frame->data,
-        .data_len = frame->data_len,
-        .dlc = frame->dlc,
-    };
+    return odrive_can_frame_view(frame);
 }
