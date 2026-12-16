@@ -12,7 +12,7 @@
 
 `odrive_can_driver` 提供 ODrive CANSimple 的 Rust 和原生 C17 实现。两种语言都提供双向帧编解码、每节点反馈缓存和单操作槽 Driver，使用相同的协议向量与操作时序测试。Rust crate 默认为 `no_std`、无动态分配，三个可选后端负责实际收发。C 静态库使用调用方的固定存储和 CAN 收发接口。
 
-Rust 用户通过 Cargo 使用本库，C 用户通过 CMake 从源码构建。自行调度共享总线的应用可以单独使用协议与缓存。需要跟踪一次命令或查询的应用可以使用 Driver。
+Rust 用户通过 Cargo 使用本库，C 用户通过 CMake 从源码构建。自行调度共享总线的应用可以单独使用协议与缓存。0.5.1 应用可以用 Driver 跟踪一次命令或查询。ssXue MINI 0.5.8 应用使用[独立协议与缓存](#ssxue-mini-058)，由应用调度收发。
 
 ## Rust 接入
 
@@ -20,12 +20,12 @@ Rust crate 要求 Rust 1.98.1 或更高版本。
 
 ```toml
 [dependencies]
-odrive_can_driver = { version = "0.3.1", features = ["embedded-can"] }
+odrive_can_driver = { version = "0.4.0", features = ["embedded-can"] }
 ```
 
 按接入方式选择 feature；只使用协议编解码或共享状态机时可省略 `features`，默认是 `[]`。
 
-已发布的 `0.3.1` 通过 `Driver::ingest` 更新缓存。使用本仓新增的独立 `ResponseCache::record` 时，请将 Cargo 依赖指向包含该接口的源码目录或固定 Git 修订。
+两版都支持独立的 `ResponseCache::record`。`protocol` 顶层导出、根模块的 `ResponseCache`、`Driver` 和下文的 Driver 示例使用 0.5.1。新版从 `protocol::fw_v0_5_8` 导入。
 
 | feature | 接入方式 | 平台与配置 | 使用入口 |
 |---|---|---|---|
@@ -48,14 +48,46 @@ target_link_libraries(firmware PRIVATE odrive_can_driver::odrive_can_driver)
 | C 头文件 | 用法 |
 |---|---|
 | [fw_v0_5_1.h](c/include/odrive_can_driver/fw_v0_5_1.h) | `odrive_can_v051_encode` / `odrive_can_v051_decode` 支持主机命令、RTR 和设备回复。以 `#include <odrive_can_driver/fw_v0_5_1.h>` 引入。 |
-| [response_cache.h](c/include/odrive_can_driver/response_cache.h) | 每个节点各建一个缓存。解码得到回复后，使用 `odrive_can_cache_record` 写入原始值和接收时刻。 |
-| [driver.h](c/include/odrive_can_driver/driver.h) | 按会话跟踪一次操作，处理发送资格、候选回复和报告。时间统一使用同一单调时钟域中的微秒值。 |
+| [fw_v0_5_8.h](c/include/odrive_can_driver/fw_v0_5_8.h) | `odrive_can_v058_encode` / `odrive_can_v058_decode` 与 `odrive_can_v058_cache_t` 用于 ssXue MINI 0.5.8。 |
+| [response_cache.h](c/include/odrive_can_driver/response_cache.h) | 0.5.1 每个节点各建一个缓存。解码得到回复后，使用 `odrive_can_cache_record` 写入原始值和接收时刻。 |
+| [driver.h](c/include/odrive_can_driver/driver.h) | 0.5.1 按会话跟踪一次操作，处理发送资格、候选回复和报告。时间统一使用同一单调时钟域中的微秒值。 |
 
 **周期控制。** 让一个发送者决定本周期发送什么。它可以发出测速 RTR，在回复仍未到达的下一周期发送零速或 Idle；接收到的每一类回复独立更新原始缓存。同类旧样本不会覆盖较新样本，同一微秒的后到样本覆盖前一个。新收到的观测是否足以确认某次使能，由应用判断。[C 周期收发示例](c/examples/periodic.c) · [Rust 独立缓存示例](examples/encode_decode.rs)
 
 **顺序操作。** C 应用初始化 Driver 时提供非零实例编号。只要旧句柄还可能被使用，新建或原址重建的实例就必须使用不同编号。初始化后的 Driver 由一个所有者串行推进。每次真实发送前检查授权，已结束且确定未入队的 `WouldBlock` 会签发新凭证；无法判定是否入队时应回填未知，并处理原发送和硬件队列。候选回复由应用显式接纳。示例使用模拟收发端点，展示完整调用顺序。[C 非阻塞 Driver 示例](c/examples/driver_poll.c)
 
-对于支持的固件，发往节点的查询也可能喂 watchdog。编码产生的 RTR 帧保留 DLC 8、零有效载荷，以及供 HAL 读取的八字节缓冲。接收时，Classic 数据帧按 `data_len` 解码，RTR 按 `dlc` 解码。如果应用需要识别异常的原始 DLC，应在构造协议视图前检查控制器给出的值。[C 帧视图](c/include/odrive_can_driver/fw_v0_5_1.h) · [协议支持范围](#协议支持范围)
+0.5.1 的查询也可能喂 watchdog。0.5.1 发出 DLC 8 的 RTR，0.5.8 仅在明确选择 RTR 时使用调用方提供的 DLC。RTR 有效载荷为零，编码结果保留供 HAL 读取的八字节缓冲。接收时，Classic 数据帧按 `data_len` 解码，RTR 按 `dlc` 解码。如果应用需要识别异常的原始 DLC，应在构造协议视图前检查控制器给出的值。[C 帧视图](c/include/odrive_can_driver/frame.h) · [协议支持范围](#协议支持范围)
+
+## ssXue MINI 0.5.8
+
+请先核对固件版本。同一节点的 `0x01` 和 `0x03` 在两版中都能组成合法的八字节回复，无法由命令号或帧长推断版本。0.5.8 的心跳只有第 4 字节是轴状态（从 0 计），其后三个字节是电机、编码器和控制器标志。控制器标志的 bit 0 表示错误，bit 7 表示轨迹完成。`0x03` 是完整的 64 位电机错误。`0x17` 同时提供电压和有符号电流。`0x0f` 要求八字节的速度与电流上限，均须有限且非负。
+
+普通查询使用零载荷数据帧，也可以明确指定 RTR。读取 ADC 和故障快照时必须使用单字节数据帧，分别传 GPIO 和页号（0 至 13）。快照缓存保留最后一页，跨页一致性由应用判断。解码可以保留设备不接受的原始写入值。严格 watchdog 模式下查询不喂狗，固件接收有效设定值和实际进入闭环时可喂狗。心跳不确认写命令完成。
+
+以下查询只构造协议帧。收到数据时，先按节点解码，再将回复及其原始接收时刻（单调微秒）写入对应缓存。同类回复的时间相同时保留最后一次写入。原始缓存不校验样本是否可用于控制。
+
+```rust
+use odrive_can_driver::protocol::fw_v0_5_8::{Message, NodeId, Query, encode};
+
+let node = NodeId::new(1).unwrap();
+let frame = encode(node, Message::Request(Query::MotorError)).unwrap();
+assert_eq!((frame.id(), frame.dlc(), frame.is_remote()), (0x23, 0, false));
+```
+
+```c
+#include <odrive_can_driver/fw_v0_5_8.h>
+
+odrive_can_codec_status_t motor_query(odrive_can_frame_t *frame)
+{
+    const odrive_can_v058_message_t request = {
+        .kind = ODRIVE_CAN_V058_REQUEST,
+        .value.request.reply = ODRIVE_CAN_V058_MOTOR_ERROR,
+    };
+    return odrive_can_v058_encode(1, &request, frame, NULL);
+}
+```
+
+Rust 通过 `fw_v0_5_8::decode` 和同模块的 `ResponseCache::record` 收取回复。C 使用零初始化的 `odrive_can_v058_cache_t`、`odrive_can_v058_decode` 和 `odrive_can_v058_cache_record`。两版可以在同一程序中使用，各节点须按已知固件版本分发。完整示例见 [Rust 模块](src/protocol/fw_v0_5_8.rs)和 [C 消费工程](c/tests/consumer/main.c)。
 
 ## 只使用协议编解码
 
@@ -100,7 +132,7 @@ assert_eq!(
 
 ## 从 `odrive-can-protocol` 迁移
 
-`odrive-can-protocol` 的 `0.1.x` 是旧的独立 crate；其实现已内置到本 crate。将 Cargo 依赖改为 `odrive_can_driver = "0.3.1"`，并把导入从 `odrive_can_protocol::...` 改为 `odrive_can_driver::protocol::...`。例如：
+`odrive-can-protocol` 的 `0.1.x` 是旧的独立 crate；其实现已内置到本 crate。将 Cargo 依赖改为 `odrive_can_driver = "0.4.0"`，并把导入从 `odrive_can_protocol::...` 改为 `odrive_can_driver::protocol::...`。例如：
 
 ```rust
 // 旧：use odrive_can_protocol::{encode, Command, NodeId};
@@ -231,7 +263,7 @@ sequenceDiagram
 
 ```toml
 [dependencies]
-odrive_can_driver = { version = "0.3.1", features = ["embedded-can"] }
+odrive_can_driver = { version = "0.4.0", features = ["embedded-can"] }
 embedded-can = "0.4.1"
 ```
 
@@ -266,7 +298,7 @@ sequenceDiagram
 
 ```toml
 [dependencies]
-odrive_can_driver = { version = "0.3.1", features = ["embassy-stm32"] }
+odrive_can_driver = { version = "0.4.0", features = ["embassy-stm32"] }
 embassy-stm32 = { version = "0.6.0", features = ["stm32h723vg"] }
 
 [patch.crates-io]
@@ -337,13 +369,14 @@ cargo run --features socketcan --example socketcan -- can0 1 idle
 
 ## 协议支持范围
 
-协议 API 位于 `odrive_can_driver::protocol::fw_v0_5_1`，crate 的 `protocol` 模块同时重导出主要类型与 `encode`、`decode`。编码只产生 11-bit Classic CAN 帧；多字节字段为 little-endian，浮点字段为 IEEE 754 binary32。
+协议 API 位于 `odrive_can_driver::protocol` 下的版本模块。`protocol` 同时重导出 0.5.1 的主要类型与 `encode`、`decode`。编码只产生 11-bit Classic CAN 帧；多字节字段为 little-endian，浮点字段为 IEEE 754 binary32。
 
 | 固件 | 协议模块 | 状态 | 固定源码依据 |
 |---|---|---|---|
 | ODrive `fw-v0.5.1` | `fw_v0_5_1` | 已支持 | [ODrive 固件基线 `7831d795`](https://github.com/odriverobotics/ODrive/tree/7831d795235e5ef8535e4b46621a0721b458ec8f) |
 | MKS ODrive Mini `ODriveMINI-fw-v0.5.1-20250326` | `fw_v0_5_1` | 已支持，同一 CANSimple 布局 | [固定 MKS 固件包](https://github.com/makerbase-motor/MKS-ODrive/blob/e15782976ae93d42b1f0648ceec96503141a343b/Firmware/MKS%20ODrive%20MINI/ODriveMINI-fw-v0.5.1-20250326.rar) |
+| ssXue MKS ODrive MINI `mks-fw-v0.5.8` | `fw_v0_5_8` | Rust 和 C17 双向编解码与原始缓存，应用调度收发 | [协议](https://github.com/ssXue/mks-odrive-mini-firmware/blob/6497278492b05b4b1711050a83a1cf13038fb62c/docs/can-protocol.rst) · [CANSimple 64972784](https://github.com/ssXue/mks-odrive-mini-firmware/blob/6497278492b05b4b1711050a83a1cf13038fb62c/Firmware/communication/can/can_simple.cpp) |
 
-MKS 结论仅覆盖表中的固定源码包：其中 CANSimple 源码与上述 ODrive 基线一致，因此不需要 MKS 专用 feature 或转换层。其他 ODrive 或 MKS 固件版本必须先核对对应源码，不能由本表推断兼容性。
+MKS 0.5.1 的固定源码包与表中 ODrive 0.5.1 基线使用同一 CANSimple 布局。ssXue 的支持范围仅覆盖表中固件。其他版本需要核对对应源码。
 
 发布的 Rust API 可查阅 [rustdoc](https://docs.rs/odrive_can_driver)。当前源码中的 Rust API 可用 `cargo doc --no-deps` 生成，C API 的 Doxygen 注释随[公开头文件](c/include/odrive_can_driver/)提供。构建与验证命令见[贡献指南](CONTRIBUTING.md)。本项目采用 [MIT License](LICENSE)。

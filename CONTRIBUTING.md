@@ -27,4 +27,6 @@ cmake --build /tmp/odrive-can-build
 ctest --test-dir /tmp/odrive-can-build --output-on-failure
 ```
 
+0.5.8 的 [双向对测](c/tests/mini_058.cpp) 将 C17 库生成的帧送入[固定版本的 CANSimple](https://github.com/ssXue/mks-odrive-mini-firmware/blob/6497278492b05b4b1711050a83a1cf13038fb62c/Firmware/communication/can/can_simple.cpp)，再解码固件生成的回复。CI 只在 GCC 宿主测试中检出该版本并使用固件自带的轴模型。C17 消费工程无须 C++ 或固件源码。SocketCAN 集成测试在 CI 专用的虚拟 CAN 接口上运行，覆盖零载荷数据查询和 64 位错误回包。
+
 运行 `doxygen Doxyfile` 检查 C 公开 API 的注释并生成 `build/doxygen/index.html`。独立消费工程与 Cortex-M7 的交叉链接检查见 [CI](.github/workflows/ci.yml)。
